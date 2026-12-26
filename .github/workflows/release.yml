@@ -1,6 +1,8 @@
-# GitHub Actions Workflow created for handling the release process based on the draft release prepared with the Build workflow.
-# Running the publishPlugin task requires all the following secrets to be provided: PUBLISH_TOKEN, PRIVATE_KEY, PRIVATE_KEY_PASSWORD, CERTIFICATE_CHAIN.
+# GitHub Actions Workflow for releasing CodeTally: builds the plugin, publishes it to JetBrains Marketplace
+# when PUBLISH_TOKEN is configured, and uploads the distribution ZIP to the GitHub Release.
+# Plugin signing uses the optional secrets PUBLISH_TOKEN, PRIVATE_KEY, PRIVATE_KEY_PASSWORD, CERTIFICATE_CHAIN.
 # See https://plugins.jetbrains.com/docs/intellij/plugin-signing.html for more information.
+# CHANGELOG.md is maintained manually in the repository, so this workflow no longer patches it on release.
 
 name: Release
 on:
@@ -15,7 +17,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
     # 作业级变量：步骤的 if 条件只能读取作业级/工作流级 env，用于判断是否配置了 Marketplace 发布令牌。
     env:
       PUBLISH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
@@ -47,20 +48,9 @@ jobs:
         with:
           cache-read-only: true
 
-      # Update the Unreleased section with the current release note
-      - name: Patch Changelog
-        if: ${{ github.event.release.body != '' }}
-        env:
-          CHANGELOG: ${{ github.event.release.body }}
-        run: |
-          RELEASE_NOTE="./build/tmp/release_note.txt"
-          mkdir -p "$(dirname "$RELEASE_NOTE")"
-          echo "$CHANGELOG" > $RELEASE_NOTE
-
-          ./gradlew patchChangelog --release-note-file=$RELEASE_NOTE
-
-      # Publish the plugin to JetBrains Marketplace
-      # 未配置 JetBrains Marketplace 发布令牌时跳过 Marketplace 发布，但仍构建插件并上传到 GitHub Release。
+      # Publish the plugin to JetBrains Marketplace.
+      # 未配置 PUBLISH_TOKEN 时跳过；该版本已存在（例如首次上架是手动网页上传的）也视为成功，
+      # 避免同一版本号重复发布导致整个 Release 流程失败。
       - name: Publish Plugin
         if: ${{ env.PUBLISH_TOKEN != '' }}
         env:
@@ -68,43 +58,25 @@ jobs:
           CERTIFICATE_CHAIN: ${{ secrets.CERTIFICATE_CHAIN }}
           PRIVATE_KEY: ${{ secrets.PRIVATE_KEY }}
           PRIVATE_KEY_PASSWORD: ${{ secrets.PRIVATE_KEY_PASSWORD }}
-        run: ./gradlew publishPlugin
+        run: |
+          set +e
+          OUTPUT=$(./gradlew publishPlugin 2>&1)
+          STATUS=$?
+          echo "$OUTPUT"
+          if [ $STATUS -ne 0 ]; then
+            if echo "$OUTPUT" | grep -q "already contains version"; then
+              echo "该版本已存在于 JetBrains Marketplace，跳过重复发布。"
+              exit 0
+            fi
+            exit $STATUS
+          fi
 
-      # 未发布到 Marketplace 时单独构建插件包，供下一步上传
+      # 确保插件包存在：发布步骤被跳过或令牌缺失时也产出 build/distributions/*.zip 供下一步上传
       - name: Build Plugin
-        if: ${{ env.PUBLISH_TOKEN == '' }}
         run: ./gradlew buildPlugin
 
-      # Upload an artifact as a release asset
+      # Upload the built ZIP as a release asset (--clobber 允许重跑时覆盖旧资产)
       - name: Upload Release Asset
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload ${{ github.event.release.tag_name }} ./build/distributions/*
-
-      # Create a pull request
-      - name: Create Pull Request
-        if: ${{ github.event.release.body != '' }}
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          VERSION="${{ github.event.release.tag_name }}"
-          BRANCH="changelog-update-$VERSION"
-          LABEL="release changelog"
-
-          git config user.email "action@github.com"
-          git config user.name "GitHub Action"
-
-          git checkout -b $BRANCH
-          git commit -am "Changelog update - $VERSION"
-          git push --set-upstream origin $BRANCH
-
-          gh label create "$LABEL" \
-            --description "Pull requests with release changelog update" \
-            --force \
-            || true
-
-          gh pr create \
-            --title "Changelog update - \`$VERSION\`" \
-            --body "Current pull request contains patched \`CHANGELOG.md\` file for the \`$VERSION\` version." \
-            --label "$LABEL" \
-            --head $BRANCH
+        run: gh release upload ${{ github.event.release.tag_name }} ./build/distributions/*.zip --clobber
