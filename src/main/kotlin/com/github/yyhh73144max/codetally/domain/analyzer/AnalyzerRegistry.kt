@@ -34,7 +34,7 @@ class AnalyzerRegistry(analyzers: List<LanguageAnalyzer>) {
     companion object {
         /** 包含全部内置语言分析器的默认注册表。 */
         val DEFAULT: AnalyzerRegistry = AnalyzerRegistry(
-            listOf(KotlinAnalyzer(), JavaAnalyzer(), CAnalyzer(), XmlAnalyzer()),
+            listOf(KotlinAnalyzer(), JavaAnalyzer(), CAnalyzer(), RustAnalyzer(), XmlAnalyzer()),
         )
     }
 }

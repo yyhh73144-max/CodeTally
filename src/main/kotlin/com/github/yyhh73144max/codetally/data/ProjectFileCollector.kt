@@ -36,6 +36,7 @@ class CollectedFiles(val files: List<CollectedFile>, val oversizedCount: Int)
  *   这类目录存放 IDE/构建工具/AI 工具的缓存与临时文件，不是项目源码；
  * - 排除 Gradle 模块（同级存在 `build.gradle(.kts)`/`settings.gradle(.kts)`）下的 `build` 输出目录——
  *   只按名称排除会误伤名为 `build` 的源码包，因此要求同级有 Gradle 脚本；
+ * - 同理排除 Cargo 包（同级存在 `Cargo.toml`）下的 `target` 输出目录；
  * - 排除用户在 [CodeTallyProjectSettings] 中配置的项目级自定义文件夹（含其全部子目录）；
  * - 排除任意 `GeneratedSourcesFilter` 认定的生成源码（Android 插件会注册此过滤器）；
  * - 只保留 [AnalyzerRegistry] 支持的扩展名，排除二进制类型与超过大小上限的文件；
@@ -152,14 +153,27 @@ class ProjectFileCollector(private val project: Project, private val registry: A
             return result
         }
 
-        /** 判断单个目录是否为自定义排除目录、隐藏目录或 Gradle 模块的 build 输出目录。 */
+        /** 判断单个目录是否为自定义排除目录、隐藏目录、Gradle 模块的 build 输出目录或 Cargo 的 target 输出目录。 */
         private fun isSkippedDirectory(dir: VirtualFile): Boolean {
             if (dir in customExcluded) return true
             val name = dir.name
             if (name.startsWith(".")) return true
-            if (name != GRADLE_OUTPUT_DIR) return false
+            return when (name) {
+                GRADLE_OUTPUT_DIR -> hasSiblingFile(dir, GRADLE_SCRIPTS)
+                CARGO_OUTPUT_DIR -> hasSiblingFile(dir, CARGO_MANIFESTS)
+                else -> false
+            }
+        }
+
+        /**
+         * 判断目录的上一级是否含有指定脚本文件。
+         *
+         * 只按目录名排除会误伤同名源码包（如 `lib/src/pkg/build/`），因此要求同级存在对应的构建脚本，
+         * 分别标识 Gradle 模块与 Cargo 包。
+         */
+        private fun hasSiblingFile(dir: VirtualFile, names: List<String>): Boolean {
             val parent = dir.parent ?: return false
-            return GRADLE_SCRIPTS.any { parent.findChild(it) != null }
+            return names.any { parent.findChild(it) != null }
         }
     }
 
@@ -175,7 +189,13 @@ class ProjectFileCollector(private val project: Project, private val registry: A
         /** 仅当位于 Gradle 模块目录下时才跳过的构建输出目录名（隐藏目录如 `.cxx` 已被统一跳过）。 */
         private const val GRADLE_OUTPUT_DIR = "build"
 
+        /** 仅当位于 Cargo 包目录下时才跳过的构建输出目录名。 */
+        private const val CARGO_OUTPUT_DIR = "target"
+
         /** 用于识别 Gradle 模块目录的脚本文件名。 */
         private val GRADLE_SCRIPTS = listOf("build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts")
+
+        /** 用于识别 Cargo 包目录的清单文件名。 */
+        private val CARGO_MANIFESTS = listOf("Cargo.toml")
     }
 }

@@ -54,6 +54,16 @@ class ProjectFileCollectorTest : BasePlatformTestCase() {
         assertEquals(setOf("build.gradle.kts", "A.kt", "layout.xml", "Real.java"), names)
     }
 
+    /** 验证 Cargo 包的 target 输出目录被排除，而普通名为 target 的源码目录（同级无 Cargo.toml）保留。 */
+    fun testRustTargetOutputIsSkipped() {
+        myFixture.addFileToProject("rust/Cargo.toml", "[package]\nname = \"demo\"\n")
+        myFixture.addFileToProject("rust/src/lib.rs", "pub fn a() {}\n")
+        myFixture.addFileToProject("rust/target/debug/build/out.rs", "fn generated() {}\n")
+        myFixture.addFileToProject("pkg/target/Keep.java", "class Keep {}\n")
+        val names = runBlocking { collector.collect(null) }.files.map { it.file.name }.toSet()
+        assertEquals(setOf("lib.rs", "Keep.java"), names)
+    }
+
     /** 验证选中范围只统计选中目录，且目录与其内部文件同时选中时结果去重。 */
     fun testSelectionIsLimitedAndDeduplicated() {
         createModuleLayout()

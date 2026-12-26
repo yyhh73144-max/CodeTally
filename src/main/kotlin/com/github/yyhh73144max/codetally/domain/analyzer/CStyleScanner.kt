@@ -1,7 +1,7 @@
 package com.github.yyhh73144max.codetally.domain.analyzer
 
 /**
- * C 系语法（Kotlin / Java / C / C++）的词法差异开关。
+ * C 系语法（Kotlin / Java / C / C++ / Rust）的词法差异开关。
  *
  * @property nestedBlockComments 块注释是否可嵌套（Kotlin 支持）。
  * @property tripleQuoteStrings 是否支持 `"""` 三引号字符串（Kotlin 原始串、Java 文本块）。
@@ -12,6 +12,9 @@ package com.github.yyhh73144max.codetally.domain.analyzer
  * @property backtickIdentifiers 是否支持反引号标识符（Kotlin）。
  * @property dollarInIdentifiers 标识符是否可包含 `$`（Java）。
  * @property digitSeparatorQuote 数字内是否允许 `'` 作为分隔符（C++14）。
+ * @property rustRawStrings 是否支持 Rust 的 `r"..."`、`r#"..."#`、`br##"..."##`、`cr"..."` 原始字符串与
+ *   `b"..."`、`c"..."` 字节/C 字符串前缀。
+ * @property rustLifetimes `'a` 这类生命周期/标签是否与字符字面量 `'a'` 区分（Rust）。
  */
 internal data class CStyleSyntax(
     val nestedBlockComments: Boolean = false,
@@ -23,6 +26,8 @@ internal data class CStyleSyntax(
     val backtickIdentifiers: Boolean = false,
     val dollarInIdentifiers: Boolean = false,
     val digitSeparatorQuote: Boolean = false,
+    val rustRawStrings: Boolean = false,
+    val rustLifetimes: Boolean = false,
 )
 
 /**
@@ -202,11 +207,8 @@ internal class CStyleScanner(private val syntax: CStyleSyntax) {
             lastCodeChar = c
             when {
                 c == '"' -> startString()
-                c == '\'' -> {
-                    mode = Mode.CHAR
-                    i++
-                    emit(TokenType.STRING, "'", i)
-                }
+                c == '\'' -> if (syntax.rustLifetimes) scanRustQuote() else startChar()
+                syntax.rustRawStrings && (c == 'r' || c == 'b' || c == 'c') && tryScanRustPrefixedString() -> Unit
                 c == '#' && syntax.preprocessor && !inPreprocessor && isFirstCodeCharOnLine() -> {
                     inPreprocessor = true
                     i++
@@ -284,6 +286,68 @@ internal class CStyleScanner(private val syntax: CStyleSyntax) {
             if (lastTokenEnd != i) return false
             val last = tokens.lastOrNull() ?: return false
             return last.type == TokenType.IDENT && last.text in RAW_STRING_PREFIXES
+        }
+
+        /** 进入字符字面量状态（C 系通用写法）。 */
+        private fun startChar() {
+            mode = Mode.CHAR
+            i++
+            emit(TokenType.STRING, "'", i)
+        }
+
+        /**
+         * 处理 Rust 的单引号：区分字符字面量 `'a'`、`'\n'` 与生命周期/循环标签 `'a`、`'static`、`'outer`。
+         *
+         * 若把生命周期误当作字符字面量，扫描器会一直吃到下一个 `'`（可能在几十行之后），
+         * 期间所有 `fn` 都会被当作字符串内容而漏计，因此这里必须区分。
+         */
+        private fun scanRustQuote() {
+            val next = peek(1)
+            val isCharLiteral = next == '\\' || (next != '\u0000' && peek(2) == '\'')
+            if (isCharLiteral) {
+                startChar()
+                return
+            }
+            // 生命周期：整段作为标识符记号产出，其后的冒号、花括号照常参与作用域分析。
+            val start = i
+            i++
+            while (i < text.length && isIdentifierPart(text[i])) i++
+            emit(TokenType.IDENT, text.substring(start, i), i)
+        }
+
+        /**
+         * 尝试扫描 Rust 的带前缀字面量：`r"..."`、`r#"..."#`、`br##"..."##`、`cr"..."` 与 `b"..."`、`c"..."`。
+         *
+         * 前缀是标识符字符，必须先于标识符扫描判断，否则 `r#"` 会被拆成标识符加井号。
+         * 失败时不推进位置，交由普通标识符扫描处理（例如 `rust`、`crate`、`break`）。
+         *
+         * @return 是否已按字面量处理并推进位置。
+         */
+        private fun tryScanRustPrefixedString(): Boolean {
+            var j = i
+            val hasByteOrCPrefix = text[j] == 'b' || text[j] == 'c'
+            if (hasByteOrCPrefix) j++
+            if (j < text.length && text[j] == 'r') {
+                var k = j + 1
+                var hashes = 0
+                while (k < text.length && text[k] == '#') {
+                    hashes++
+                    k++
+                }
+                if (k >= text.length || text[k] != '"') return false
+                rawTerminator = "\"" + "#".repeat(hashes)
+                i = k + 1
+                mode = Mode.RAW_STRING
+                emit(TokenType.STRING, "\"", i)
+                return true
+            }
+            if (hasByteOrCPrefix && j < text.length && text[j] == '"') {
+                i = j + 1
+                mode = Mode.STRING
+                emit(TokenType.STRING, "\"", i)
+                return true
+            }
+            return false
         }
 
         /**
@@ -382,10 +446,10 @@ internal class CStyleScanner(private val syntax: CStyleSyntax) {
             }
         }
 
-        /** C++ 原始字符串内部：只识别完整结束序列，不处理转义。 */
+        /** 原始字符串内部（C++ `R"d(...)d"` 与 Rust `r#"..."#`）：只识别完整结束序列，不处理转义。 */
         private fun scanRawString(c: Char) {
             if (!c.isWhitespace()) lines.markCode()
-            if (c == ')' && text.startsWith(rawTerminator, i)) {
+            if (text.startsWith(rawTerminator, i)) {
                 i += rawTerminator.length
                 mode = Mode.CODE
             } else {

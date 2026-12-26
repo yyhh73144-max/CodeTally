@@ -24,6 +24,9 @@ enum class LanguageKind(
     /** C / C++ 源码与头文件，NDK/JNI 代码统一归入此类。 */
     C_CPP("C/C++", setOf("c", "h", "cpp", "cc", "cxx", "hpp", "hh", "hxx", "inl"), true),
 
+    /** Rust 源码（含 `build.rs` 与 Cargo 项目的 `src` 目录）。 */
+    RUST("Rust", setOf("rs"), true),
+
     /** XML 文件（布局、资源、清单等），没有函数概念。 */
     XML("XML", setOf("xml"), false),
 }

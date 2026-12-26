@@ -19,6 +19,8 @@ class AnalyzerRegistryTest {
         assertEquals(LanguageKind.JAVA, registry.forExtension("Java")?.language)
         assertEquals(LanguageKind.C_CPP, registry.forExtension("h")?.language)
         assertEquals(LanguageKind.C_CPP, registry.forExtension("CPP")?.language)
+        assertEquals(LanguageKind.RUST, registry.forExtension("rs")?.language)
+        assertEquals(LanguageKind.RUST, registry.forExtension("RS")?.language)
         assertEquals(LanguageKind.XML, registry.forExtension("xml")?.language)
     }
 
