@@ -78,5 +78,9 @@ Stingray 1 | 2026.3.1（263.7307.200）上构建与验证。插件只依赖 Inte
 | `application/` | 统计流水线与任务生命周期服务 |
 | `toolWindow/` `actions/` `settings/` | 工具窗口、菜单动作与设置页 |
 
+## 许可证
+
+[MIT](LICENSE)
+
 ---
 Plugin based on the [IntelliJ Platform Plugin Template](https://github.com/JetBrains/intellij-platform-plugin-template).
