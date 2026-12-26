@@ -57,7 +57,10 @@ class CodeTallyService(private val project: Project, private val coroutineScope:
      */
     fun startTally(scope: TallyScope): Job = synchronized(lock) {
         val previous = currentJob
-        previous?.cancel()
+        // 显式传 null 而不用默认参数：263 平台的协程库把 Job.cancel() 的默认参数桥接编译成接口静态方法
+        // `Job.cancel$default`，262 平台没有该静态方法，运行时会出现 NoSuchMethodError；
+        // 调用 `cancel(null)` 生成的是 `Job.cancel(CancellationException)` 接口调用，262 与 263 都有。
+        previous?.cancel(null)
         // LAZY 启动：确保任务体运行前 currentJob 已指向自身，从而“是否为当前任务”的判断不存在竞态。
         val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
             // 等待旧任务完全退出，避免两次统计同时占用 CPU 与读锁。
@@ -76,7 +79,8 @@ class CodeTallyService(private val project: Project, private val coroutineScope:
 
     /** 取消正在运行的统计（若有）；取消后状态变为 [TallyState.Cancelled]。 */
     fun cancel() {
-        synchronized(lock) { currentJob?.cancel() }
+        // 与 startTally 相同，显式传 null 以避免生成 262 平台不存在的 `Job.cancel$default` 调用。
+        synchronized(lock) { currentJob?.cancel(null) }
     }
 
     /**
